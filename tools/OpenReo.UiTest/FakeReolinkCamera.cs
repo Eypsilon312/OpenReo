@@ -21,12 +21,14 @@ public sealed class FakeReolinkCamera : IDisposable
     public int Logins, Logouts;
 
     /// <param name="legacy">true = older firmware (GetFtp/GetEmail/GetPush with mode digits), as reported by a real RLC camera.</param>
-    public FakeReolinkCamera(bool legacy = false)
+    /// <param name="firmVer">Firmware version reported by GetDevInfo (default: same for all simulated cameras).</param>
+    public FakeReolinkCamera(bool legacy = false, string? firmVer = null)
     {
         Port = 18000 + Random.Shared.Next(1000);
         _listener.Prefixes.Add($"http://localhost:{Port}/");
         Seed();
         if (legacy) SeedLegacy();
+        if (firmVer != null) _data["GetDevInfo"].Value["DevInfo"]!["firmVer"] = firmVer;
         _listener.Start();
         _ = Task.Run(LoopAsync);
     }

@@ -47,6 +47,12 @@ public sealed class FieldSpec
 
     /// <summary>Re-render the page after a change (dependent options).</summary>
     public bool RebuildOnChange { get; init; }
+
+    /// <summary>Value belongs to this one device (e.g. its name) – never copied to other cameras.</summary>
+    public bool PerDevice { get; init; }
+
+    /// <summary>True if the value may be copied to other cameras of the same model.</summary>
+    public bool Copyable => !PerDevice && Kind != FieldKind.ReadOnly;
 }
 
 /// <summary>A user action shown as button on a page.</summary>
@@ -99,6 +105,83 @@ public sealed class SettingsSection
         if (SetExtras != null)
             foreach (var (k, v) in SetExtras) diff[k] = v?.DeepClone();
         return diff;
+    }
+
+    /// <summary>True if this section has values that can be copied to other cameras.</summary>
+    public bool CanCopy => Supported && ActiveSetCmd != null &&
+                           (Fields.Any(f => f.Copyable && JsonUtil.Get(Edited, f.Path) is JsonValue) || SchedulePaths.Any(p => JsonUtil.Get(Edited, p) != null));
+
+    /// <summary>True if a value that would be copied to other cameras was changed here (not only e.g. the name).</summary>
+    public bool HasCopyableChanges => IsDirty &&
+        (Fields.Any(f => f.Copyable && !JsonNode.DeepEquals(JsonUtil.Get(Original, f.Path), JsonUtil.Get(Edited, f.Path))) ||
+         SchedulePaths.Any(p => !JsonNode.DeepEquals(JsonUtil.Get(Original, p), JsonUtil.Get(Edited, p))));
+
+    /// <summary>
+    /// Copies the copyable values of <paramref name="source"/> (same definition, other camera) into
+    /// <see cref="Edited"/>. Passwords are only copied when they were newly entered in the source.
+    /// Returns the number of values taken over.
+    /// </summary>
+    public int CopyValuesFrom(SettingsSection source)
+    {
+        if (Edited == null || source.Edited == null) return 0;
+        int n = 0;
+        foreach (var f in Fields.Where(f => f.Copyable))
+        {
+            if (JsonUtil.Get(source.Edited, f.Path) is not JsonValue value || JsonUtil.Get(Edited, f.Path) is not JsonValue) continue;
+            if (f.Kind == FieldKind.Password && JsonNode.DeepEquals(value, JsonUtil.Get(source.Original, f.Path))) continue;
+            if (JsonUtil.Set(Edited, f.Path, value.DeepClone())) n++;
+        }
+        foreach (var path in SchedulePaths)
+        {
+            var value = JsonUtil.Get(source.Edited, path);
+            var own = JsonUtil.Get(Edited, path);
+            if (value == null || own == null || !SameShape(value, own)) continue;
+            if (JsonUtil.Set(Edited, path, value.DeepClone())) n++;
+        }
+        return n;
+    }
+
+    /// <summary>Schedules differ between firmware generations (string vs. object per trigger) – only copy matching layouts.</summary>
+    private static bool SameShape(JsonNode a, JsonNode b) => (a, b) switch
+    {
+        (JsonValue va, JsonValue vb) => (JsonUtil.AsString(va)?.Length ?? -1) == (JsonUtil.AsString(vb)?.Length ?? -2),
+        (JsonObject oa, JsonObject ob) => oa.Count == ob.Count && oa.All(kv => ob.TryGetPropertyValue(kv.Key, out var v) && kv.Value != null && v != null && SameShape(kv.Value, v)),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Reads the section from the camera (Get command with range, then without, then the fallback
+    /// commands of older firmware). Leaves the section unsupported if the camera reports nothing usable.
+    /// </summary>
+    public async Task LoadAsync(ReolinkSession session, string hostForLog)
+    {
+        var get = GetCmd;
+        var set = SetCmd;
+        var r = await session.ExecuteAsync(get, GetParam, 1);
+        if (!r.Ok) r = await session.ExecuteAsync(get, GetParam, 0);
+        if (!r.Ok && Fallback is { } fb)
+        {
+            get = fb.Get;
+            set = fb.Set;
+            r = await session.ExecuteAsync(get, GetParam, 1);
+            if (!r.Ok) r = await session.ExecuteAsync(get, GetParam, 0);
+        }
+
+        bool hasContent = r.Ok && r.Value != null &&
+                          (Fields.Any(f => JsonUtil.Get(r.Value, f.Path) is JsonValue) || SchedulePaths.Any(p => JsonUtil.Get(r.Value, p) != null));
+        if (!hasContent)
+        {
+            Original = Edited = null;
+            if (!r.Ok) OpenReo.Core.Diagnostics.Log.Debug($"Camera {hostForLog}: {get} not supported ({r.ErrorDetail})");
+            return;
+        }
+        // Diagnostics: raw answer of the camera (passwords removed) – helps adapting to new models.
+        OpenReo.Core.Diagnostics.Log.Debug($"Camera {hostForLog}: {get} value={JsonUtil.Redact(r.Value!)} range={(r.Range != null ? JsonUtil.Redact(r.Range) : "-")}");
+        ActiveGetCmd = get;
+        ActiveSetCmd = set;
+        Original = (JsonObject)r.Value!.DeepClone();
+        Edited = (JsonObject)r.Value.DeepClone();
+        Range = r.Range;
     }
 
     public void AcceptChanges() => Original = (JsonObject?)Edited?.DeepClone();
@@ -178,6 +261,27 @@ public static class JsonUtil
         JsonValue v when v.TryGetValue<bool>(out var b) => b ? "1" : "0",
         _ => n.ToJsonString(),
     };
+
+    /// <summary>JSON text for the log with all passwords removed (shortened).</summary>
+    public static string Redact(JsonObject o)
+    {
+        var copy = (JsonObject)o.DeepClone();
+        void Walk(JsonNode? n)
+        {
+            if (n is JsonObject obj)
+            {
+                foreach (var key in obj.Select(kv => kv.Key).ToList())
+                {
+                    if (key.Contains("password", StringComparison.OrdinalIgnoreCase)) obj[key] = "***";
+                    else Walk(obj[key]);
+                }
+            }
+            else if (n is JsonArray a) foreach (var i in a) Walk(i);
+        }
+        Walk(copy);
+        var json = copy.ToJsonString();
+        return json.Length > 4000 ? json[..4000] + "…" : json;
+    }
 
     public static int? AsInt(JsonNode? n) => n switch
     {

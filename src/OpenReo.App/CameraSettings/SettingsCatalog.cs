@@ -56,7 +56,7 @@ public static class SettingsCatalog
                 new SettingsSection
                 {
                     Title = Lang.T("Gerätename"), GetCmd = "GetDevName", SetCmd = "SetDevName", GetParam = P(),
-                    Fields = { T("DevName.name", "Name", Lang.T("Bei einem NVR ist das der Name des Rekorders – der Kanalname steht unter „Anzeige“.")) },
+                    Fields = { new FieldSpec("DevName.name", "Name", FieldKind.Text) { Hint = Lang.T("Bei einem NVR ist das der Name des Rekorders – der Kanalname steht unter „Anzeige“."), PerDevice = true } },
                 },
                 new SettingsSection
                 {
@@ -162,7 +162,7 @@ public static class SettingsCatalog
                     Title = Lang.T("Einblendungen im Bild"), GetCmd = "GetOsd", SetCmd = "SetOsd", GetParam = P(),
                     Fields =
                     {
-                        T("Osd.osdChannel.name", Lang.T("Kamera-/Kanalname")), B("Osd.osdChannel.enable", "Namen einblenden"), E("Osd.osdChannel.pos", Lang.T("Position Name")),
+                        new FieldSpec("Osd.osdChannel.name", Lang.T("Kamera-/Kanalname"), FieldKind.Text) { PerDevice = true }, B("Osd.osdChannel.enable", "Namen einblenden"), E("Osd.osdChannel.pos", Lang.T("Position Name")),
                         B("Osd.osdTime.enable", Lang.T("Datum/Uhrzeit einblenden")), E("Osd.osdTime.pos", Lang.T("Position Uhrzeit")),
                         B("Osd.watermark", "Reolink-Wasserzeichen"), B("Osd.bgcolor", "Hintergrund hinter Text"),
                     },

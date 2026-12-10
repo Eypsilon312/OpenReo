@@ -41,6 +41,8 @@
                 <Button DockPanel.Dock="Right" x:Name="RevertButton" Content="{l:T 'Verwerfen'}" Margin="8,0,0,0" Click="OnRevertClick" IsEnabled="False" />
                 <Button DockPanel.Dock="Right" x:Name="ReloadButton" Content="{l:T 'Neu laden'}" Margin="8,0,0,0" Click="OnReloadClick" IsEnabled="False" />
                 <Button DockPanel.Dock="Right" Content="{l:T 'Schließen'}" IsCancel="True" MinWidth="90" Click="OnCloseClick" />
+                <Button DockPanel.Dock="Left" x:Name="CopyButton" Content="{l:T 'Auf andere Kameras übertragen …'}" Margin="0,0,12,0" Click="OnCopyClick" IsEnabled="False"
+                        ToolTip="{l:T 'Gewählte Bereiche auf baugleiche Kameras (gleiche Firmware) schreiben'}" />
                 <TextBlock x:Name="StatusText" Style="{StaticResource DimText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
             </DockPanel>
         </Border>

@@ -46,6 +46,9 @@ OpenReo is a standalone Windows client (C# / .NET 8 / WPF) for live monitoring o
   siren, reboot, open web UI.
   Only settings reported by the respective camera are shown (including value ranges); old and new
   firmware (V20 commands, schedule modes timer/motion) are detected. Only changed values are sent.
+  **Copy to other cameras**: selected sections (e.g. image, detection, FTP, schedules) can be written to several
+  cameras at once – by default only to cameras with the same model and firmware. Device/channel names, the clock and
+  passwords that were not newly entered are never copied; each target is read first and only differences are sent.
   Intentionally not included (use the web UI/app): firmware update, users, network/Wi-Fi, AI zones, formatting.
 - **Playback of recordings** (NAS / network drive): choose the folder where the cameras store their
   recordings (e.g. FTP uploads to TrueNAS, `\\truenas\cameras`); its sub folders are assigned to the cameras

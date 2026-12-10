@@ -402,7 +402,7 @@ public partial class MainWindow : Window, IViewerActions
             var edited = camera.Config.Clone();
             edited.Name = name;
             _svc.Cameras.Update(edited);
-        }) { Owner = this };
+        }, () => _svc.Cameras.Cameras.ToList()) { Owner = this };
         _settingsWindows[camera.Id] = win;
         win.Closed += (_, _) => _settingsWindows.Remove(camera.Id);
         win.Show();

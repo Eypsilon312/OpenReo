@@ -222,6 +222,73 @@ internal static class Program
             w.Close();
         }
 
+        // ---------------------------------------------------------------- copy settings to other cameras
+        using (var src = new FakeReolinkCamera())
+        using (var same = new FakeReolinkCamera())
+        using (var otherFw = new FakeReolinkCamera(firmVer: "v3.0.0.1000_22010100"))
+        {
+            CameraConfig Cfg(string name, FakeReolinkCamera c) => new() { Name = name, Host = "localhost", HttpPort = c.Port, Username = "admin", Password = "pw" };
+            var srcCfg = Cfg("Quelle", src);
+            var sameCfg = Cfg("Baugleich", same);
+            var otherCfg = Cfg("Andere Firmware", otherFw);
+            var w = new CameraSettingsWindow(srcCfg, null, () => new[] { srcCfg, sameCfg, otherCfg });
+            w.Show();
+            var copyButton = (Button)w.FindName("CopyButton");
+            Check(WaitUntil(() => copyButton.IsEnabled), "Übertragen: Schaltfläche nach dem Laden aktiv");
+
+            var wp = Private<List<SettingsPage>>(w, "_pages");
+            SettingsSection S(string getCmd) => wp.SelectMany(p => p.Sections).First(s => s.GetCmd == getCmd && s.Supported);
+            JsonUtil.Set(S("GetIsp").Edited, "Isp.dayNight", "Color");
+            JsonUtil.Set(S("GetImage").Edited, "Image.bright", 200);
+            JsonUtil.Set(S("GetOsd").Edited, "Osd.osdChannel.name", "Nur hier");   // per device – never copied
+            JsonUtil.Set(S("GetFtpV20").Edited, "Ftp.password", "geheim");           // newly entered → copied
+            JsonUtil.Set(S("GetFtpV20").Edited, "Ftp.schedule.table.MD", Sched('0'));
+            JsonUtil.Set(S("GetDevName").Edited, "DevName.name", "Nur hier");
+
+            var dlg = new CopySettingsDialog(srcCfg, wp, new[] { srcCfg, sameCfg, otherCfg }) { Owner = w, Confirm = false };
+            dlg.Show();
+            DoEvents();
+            var secItems = Private<System.Collections.IList>(dlg, "_sections").Cast<object>().ToList();
+            SettingsSection SecOf(object o) => (SettingsSection)o.GetType().GetProperty("Section")!.GetValue(o)!;
+            CheckBox CbOf(object o) => (CheckBox)o.GetType().GetProperty("Check")!.GetValue(o)!;
+            Check(!secItems.Any(i => SecOf(i).GetCmd is "GetDevName" or "GetDevInfo" or "GetHddInfo"), "Übertragen: Gerätename/-info nicht auswählbar");
+            var preselected = secItems.Where(i => CbOf(i).IsChecked == true).Select(i => SecOf(i).GetCmd).OrderBy(x => x).ToList();
+            Check(string.Join(",", preselected) == "GetFtpV20,GetImage,GetIsp", $"Übertragen: geänderte Bereiche vorausgewählt ({string.Join(",", preselected)})");
+            var camItems = Private<System.Collections.IList>(dlg, "_cameras").Cast<object>().ToList();
+            Check(camItems.Count == 2, "Übertragen: Quellkamera nicht als Ziel angeboten");
+            foreach (var i in secItems.Where(i => SecOf(i).GetCmd == "GetOsd")) CbOf(i).IsChecked = true; // only the name changed → nothing to send
+            foreach (var c in camItems) CbOf(c).IsChecked = true;
+            dlg.GetType().GetMethod("UpdateButtons", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(dlg, null);
+            var transfer = (Button)dlg.FindName("TransferButton");
+            Check(transfer.IsEnabled, "Übertragen: Schaltfläche aktiv");
+            transfer.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(WaitUntil(() => !Private<bool>(dlg, "_running") && same.SetCalls.Count > 0, 20000), "Übertragen: abgeschlossen");
+            Screenshot(dlg, shots, "30-uebertragen");
+
+            string Q(string cmd) => same.SetCalls.FirstOrDefault(c => c.Cmd == cmd).Param?.ToJsonString() ?? "null";
+            Check(JsonNode.DeepEquals(JsonNode.Parse(Q("SetIsp")), JsonNode.Parse("""{"Isp":{"dayNight":"Color","channel":0}}""")), $"Ziel: SetIsp {Q("SetIsp")}");
+            Check(JsonNode.DeepEquals(JsonNode.Parse(Q("SetImage")), JsonNode.Parse("""{"Image":{"bright":200,"channel":0}}""")), $"Ziel: SetImage {Q("SetImage")}");
+            Check(JsonNode.DeepEquals(JsonNode.Parse(Q("SetFtpV20")), JsonNode.Parse("""{"Ftp":{"password":"geheim","schedule":{"table":{"MD":"__S0__"},"channel":0}}}""".Replace("__S0__", Sched('0')))), $"Ziel: SetFtpV20 {Q("SetFtpV20")}");
+            Check(!same.SetCalls.Any(c => c.Cmd is "SetOsd" or "SetDevName"), $"Ziel: Namen nicht überschrieben ({string.Join(", ", same.SetCalls.Select(c => c.Cmd))})");
+            Check(otherFw.SetCalls.Count == 0, "Andere Firmware: übersprungen, nichts gesendet");
+            Check(src.SetCalls.Count == 0, "Quelle: durch Übertragen nicht verändert");
+            Check(same.Logins == same.Logouts && otherFw.Logins == otherFw.Logouts, "Übertragen: Sitzungen der Zielkameras abgemeldet");
+            dlg.Close();
+
+            // Without the model check the other firmware is written as well.
+            var dlg2 = new CopySettingsDialog(srcCfg, wp, new[] { otherCfg }) { Owner = w, Confirm = false };
+            dlg2.Show();
+            DoEvents();
+            ((CheckBox)dlg2.FindName("StrictCheck")).IsChecked = false;
+            foreach (var c in Private<System.Collections.IList>(dlg2, "_cameras").Cast<object>()) CbOf(c).IsChecked = true;
+            dlg2.GetType().GetMethod("UpdateButtons", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(dlg2, null);
+            ((Button)dlg2.FindName("TransferButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(WaitUntil(() => !Private<bool>(dlg2, "_running") && otherFw.SetCalls.Count > 0, 20000), "Ohne Modellprüfung: auch andere Firmware beschrieben");
+            dlg2.Close();
+            foreach (var s in wp.SelectMany(p => p.Sections)) s.RevertChanges();
+            w.Close();
+        }
+
         // ---------------------------------------------------------------- audio chain (optional: args[1] = video file with audio track)
         if (args.Length > 1 && File.Exists(args[1]))
         {

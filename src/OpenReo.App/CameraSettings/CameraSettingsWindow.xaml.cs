@@ -18,6 +18,7 @@ public partial class CameraSettingsWindow : Window
 {
     private readonly CameraConfig _camera;
     private readonly Action<string>? _onNameChanged;
+    private readonly Func<IEnumerable<CameraConfig>>? _otherCameras;
     private readonly int _ch;
     private readonly List<SettingsPage> _pages;
     private readonly Dictionary<SettingsPage, TextBlock> _dirtyMarks = new();
@@ -26,11 +27,12 @@ public partial class CameraSettingsWindow : Window
     private SettingsPage? _current;
     private bool _busy;
 
-    public CameraSettingsWindow(CameraConfig camera, Action<string>? onNameChanged = null)
+    public CameraSettingsWindow(CameraConfig camera, Action<string>? onNameChanged = null, Func<IEnumerable<CameraConfig>>? otherCameras = null)
     {
         InitializeComponent();
         _camera = camera;
         _onNameChanged = onNameChanged;
+        _otherCameras = otherCameras;
         _ch = Math.Max(0, camera.Channel - 1);
         _pages = SettingsCatalog.Create(_ch);
         Title = Lang.F("Kameraeinstellungen – {0}", camera.Name);
@@ -99,56 +101,7 @@ public partial class CameraSettingsWindow : Window
         if (ptz != null) ptz.CustomSupported = await DetectPtzAsync();
     }
 
-    private async Task LoadSectionAsync(SettingsSection s)
-    {
-        var get = s.GetCmd;
-        var set = s.SetCmd;
-        var r = await _session!.ExecuteAsync(get, s.GetParam, 1);
-        if (!r.Ok) r = await _session.ExecuteAsync(get, s.GetParam, 0);
-        if (!r.Ok && s.Fallback is { } fb)
-        {
-            get = fb.Get;
-            set = fb.Set;
-            r = await _session.ExecuteAsync(get, s.GetParam, 1);
-            if (!r.Ok) r = await _session.ExecuteAsync(get, s.GetParam, 0);
-        }
-
-        bool hasContent = r.Ok && r.Value != null &&
-                          (s.Fields.Any(f => JsonUtil.Get(r.Value, f.Path) is JsonValue) || s.SchedulePaths.Any(p => JsonUtil.Get(r.Value, p) != null));
-        if (!hasContent)
-        {
-            s.Original = s.Edited = null;
-            if (!r.Ok) Log.Debug($"Camera {_camera.Host}: {get} not supported ({r.ErrorDetail})");
-            return;
-        }
-        // Diagnostics: raw answer of the camera (passwords removed) – helps adapting to new models.
-        Log.Debug($"Camera {_camera.Host}: {get} value={Redact(r.Value!)} range={(r.Range != null ? Redact(r.Range) : "-")}");
-        s.ActiveGetCmd = get;
-        s.ActiveSetCmd = set;
-        s.Original = (JsonObject)r.Value!.DeepClone();
-        s.Edited = (JsonObject)r.Value.DeepClone();
-        s.Range = r.Range;
-    }
-
-    private static string Redact(JsonObject o)
-    {
-        var copy = (JsonObject)o.DeepClone();
-        void Walk(JsonNode? n)
-        {
-            if (n is JsonObject obj)
-            {
-                foreach (var key in obj.Select(kv => kv.Key).ToList())
-                {
-                    if (key.Contains("password", StringComparison.OrdinalIgnoreCase)) obj[key] = "***";
-                    else Walk(obj[key]);
-                }
-            }
-            else if (n is JsonArray a) foreach (var i in a) Walk(i);
-        }
-        Walk(copy);
-        var json = copy.ToJsonString();
-        return json.Length > 4000 ? json[..4000] + "…" : json;
-    }
+    private Task LoadSectionAsync(SettingsSection s) => s.LoadAsync(_session!, _camera.Host);
 
     private async Task<bool> DetectPtzAsync()
     {
@@ -460,6 +413,7 @@ public partial class CameraSettingsWindow : Window
         _busy = busy;
         Cursor = busy ? System.Windows.Input.Cursors.AppStarting : null;
         ReloadButton.IsEnabled = !busy && _session != null;
+        CopyButton.IsEnabled = !busy && _ctx != null && _otherCameras != null && AllSections.Any(s => s.CanCopy);
         UpdateDirty();
     }
 
@@ -517,6 +471,12 @@ public partial class CameraSettingsWindow : Window
             CameraNameText.Text = name;
             Title = Lang.F("Kameraeinstellungen – {0}", name);
         }
+    }
+
+    private void OnCopyClick(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _otherCameras == null) return;
+        new CopySettingsDialog(_camera, _pages, _otherCameras()) { Owner = this }.ShowDialog();
     }
 
     private void OnRevertClick(object sender, RoutedEventArgs e)
